@@ -48,7 +48,7 @@ authRouter.post('/login', async (req, res) => {
   await recordAudit({ event: 'login_succeeded', actorEmail: user.email, layer: 'API Gateway' })
   res.cookie('token', token, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: env.nodeEnv === 'production' ? 'none' : 'lax',
     secure: env.nodeEnv === 'production',
     maxAge: 8 * 60 * 60 * 1000,
   })
@@ -56,7 +56,11 @@ authRouter.post('/login', async (req, res) => {
 })
 
 authRouter.post('/logout', (_req, res) => {
-  res.clearCookie('token')
+  res.clearCookie('token', {
+    httpOnly: true,
+    sameSite: env.nodeEnv === 'production' ? 'none' : 'lax',
+    secure: env.nodeEnv === 'production',
+  })
   res.json({ ok: true })
 })
 
