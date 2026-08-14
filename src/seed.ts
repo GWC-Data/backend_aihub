@@ -107,6 +107,7 @@ async function seedPermissionMatrixDefaults() {
       managePermissions: true,
       manageModels: true,
       viewAuditLog: true,
+      viewDatabase: true,
     },
   }
   await PermissionMatrix.create({ singleton: 'default', matrix })

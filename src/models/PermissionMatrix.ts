@@ -7,6 +7,7 @@ export const PERMISSION_ACTIONS = [
   'managePermissions',
   'manageModels',
   'viewAuditLog',
+  'viewDatabase',
 ] as const
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number]
 
@@ -25,6 +26,7 @@ const permissionRowSchema = new Schema<PermissionRow>(
     managePermissions: { type: Boolean, default: false },
     manageModels: { type: Boolean, default: false },
     viewAuditLog: { type: Boolean, default: false },
+    viewDatabase: { type: Boolean, default: false },
   },
   { _id: false },
 )
@@ -47,5 +49,6 @@ export function emptyPermissionRow(): PermissionRow {
     managePermissions: false,
     manageModels: false,
     viewAuditLog: false,
+    viewDatabase: false,
   }
 }

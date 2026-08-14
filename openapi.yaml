@@ -1,0 +1,880 @@
+openapi: 3.0.3
+info:
+  title: AI Access Hub API
+  description: >
+    Backend API for AI Access Hub — cookie-session authenticated admin portal covering
+    users/roles, per-user LLM API keys, the model registry, the permission matrix,
+    the audit log, and a read-only database explorer.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:4040
+    description: Local development
+  - url: https://backend-aihub.onrender.com
+    description: Production
+
+security:
+  - cookieAuth: []
+
+tags:
+  - name: Auth
+  - name: Users
+  - name: API Keys
+  - name: Models
+  - name: Permissions
+  - name: Roles
+  - name: Audit Log
+  - name: Database
+
+paths:
+  /api/health:
+    get:
+      tags: [Auth]
+      summary: Health check
+      security: []
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, example: true }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in
+      description: On success, sets an httpOnly `token` session cookie (SameSite=None; Secure in production).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/SessionUser' }
+        '401':
+          description: Invalid credentials
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Error' } }
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Log out
+      description: Clears the session cookie.
+      responses:
+        '200':
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { ok: { type: boolean } }
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Get the current session's user
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/SessionUser' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/users:
+    get:
+      tags: [Users]
+      summary: List users
+      description: Requires the `manageUsers` permission.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Paginated users
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - type: object
+                    properties:
+                      users:
+                        type: array
+                        items: { $ref: '#/components/schemas/ManagedUser' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Users]
+      summary: Create a user
+      description: Requires the `manageUsers` permission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+                role: { type: string, description: 'Role key; defaults to "viewer".' }
+                department: { type: string }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { user: { $ref: '#/components/schemas/ManagedUser' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: Email already in use
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Error' } }
+
+  /api/users/{id}:
+    patch:
+      tags: [Users]
+      summary: Update a user
+      description: Requires the `manageUsers` permission. Cannot target the system admin account.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+                role: { type: string }
+                department: { type: string }
+                status: { type: string, enum: [active, inactive] }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { user: { $ref: '#/components/schemas/ManagedUser' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Users]
+      summary: Delete a user
+      description: Requires the `manageUsers` permission. Cannot target the system admin account.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/api-keys:
+    get:
+      tags: [API Keys]
+      summary: List API keys
+      description: Requires the `manageApiKeys` permission. The raw secret is never returned — only a masked preview.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Paginated API keys
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - type: object
+                    properties:
+                      apiKeys:
+                        type: array
+                        items: { $ref: '#/components/schemas/ApiKey' }
+    post:
+      tags: [API Keys]
+      summary: Add an API key
+      description: Requires the `manageApiKeys` permission. The raw value is encrypted at rest and never returned again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label, ownerId, llmName, apiKey]
+              properties:
+                label: { type: string }
+                ownerId: { type: string, description: User id who owns this key. }
+                llmName: { type: string, example: claude-sonnet-5 }
+                apiKey: { type: string, description: Raw secret; encrypted server-side before storage. }
+                expiresAt: { type: string, format: date, nullable: true }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { apiKey: { $ref: '#/components/schemas/ApiKey' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/api-keys/{id}:
+    patch:
+      tags: [API Keys]
+      summary: Update an API key's status/label/expiry
+      description: Requires the `manageApiKeys` permission.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [active, revoked] }
+                label: { type: string }
+                expiresAt: { type: string, format: date, nullable: true }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { apiKey: { $ref: '#/components/schemas/ApiKey' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [API Keys]
+      summary: Delete an API key
+      description: Requires the `manageApiKeys` permission.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/api-keys/{id}/key:
+    patch:
+      tags: [API Keys]
+      summary: Rotate an API key's secret value
+      description: Requires the `manageApiKeys` permission.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [apiKey]
+              properties: { apiKey: { type: string } }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { apiKey: { $ref: '#/components/schemas/ApiKey' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/models/mine:
+    get:
+      tags: [Models]
+      summary: List models available to the current user
+      description: >
+        System admins get the full registry. Everyone else only sees LLMs they hold
+        an active API key for, regardless of role-based allowedRoles.
+      responses:
+        '200':
+          description: Models available to the caller
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  models:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        backend: { type: string }
+                        isCloud: { type: boolean }
+                        ready: { type: boolean }
+
+  /api/models:
+    get:
+      tags: [Models]
+      summary: List registered models
+      description: Requires the `manageModels` permission.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Paginated models
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - type: object
+                    properties:
+                      models:
+                        type: array
+                        items: { $ref: '#/components/schemas/Model' }
+    post:
+      tags: [Models]
+      summary: Register a model
+      description: Requires the `manageModels` permission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, backend]
+              properties:
+                name: { type: string }
+                backend: { type: string }
+                tasks:
+                  type: array
+                  items: { type: string, enum: [chat, code, reasoning, summarization, translation] }
+                context: { type: string, example: 200k }
+                isCloud: { type: boolean }
+                apiKey: { type: string, description: Required when isCloud is true. }
+                allowedRoles:
+                  type: array
+                  items: { type: string }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { model: { $ref: '#/components/schemas/Model' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: A model with this name already exists
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Error' } }
+
+  /api/models/{id}/status:
+    patch:
+      tags: [Models]
+      summary: Set a model's status
+      description: Requires the `manageModels` permission.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties: { status: { type: string, enum: [active, staging, inactive] } }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { model: { $ref: '#/components/schemas/Model' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/models/{id}/api-key:
+    patch:
+      tags: [Models]
+      summary: Set/rotate a model's provider API key
+      description: Requires the `manageModels` permission.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [apiKey]
+              properties: { apiKey: { type: string } }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { model: { $ref: '#/components/schemas/Model' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/models/{id}/roles:
+    patch:
+      tags: [Models]
+      summary: Set a model's allowed roles
+      description: Requires the `manageModels` permission. Empty array means all roles.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allowedRoles]
+              properties:
+                allowedRoles:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { model: { $ref: '#/components/schemas/Model' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/models/{id}:
+    delete:
+      tags: [Models]
+      summary: Delete a model
+      description: Requires the `manageModels` permission.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/permissions:
+    get:
+      tags: [Permissions]
+      summary: Get the role → action permission matrix
+      description: Requires the `managePermissions` permission.
+      responses:
+        '200':
+          description: Matrix, roles, and the full list of valid actions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  matrix:
+                    type: object
+                    additionalProperties: { $ref: '#/components/schemas/PermissionRow' }
+                  roles:
+                    type: array
+                    items: { $ref: '#/components/schemas/RoleRef' }
+                  actions:
+                    type: array
+                    items: { $ref: '#/components/schemas/PermissionAction' }
+    put:
+      tags: [Permissions]
+      summary: Replace the permission matrix
+      description: Requires the `managePermissions` permission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [matrix]
+              properties:
+                matrix:
+                  type: object
+                  additionalProperties: { $ref: '#/components/schemas/PermissionRow' }
+      responses:
+        '200':
+          description: Saved matrix
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  matrix:
+                    type: object
+                    additionalProperties: { $ref: '#/components/schemas/PermissionRow' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/roles:
+    get:
+      tags: [Roles]
+      summary: List roles
+      description: Any authenticated user.
+      responses:
+        '200':
+          description: Roles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  roles:
+                    type: array
+                    items: { $ref: '#/components/schemas/RoleRef' }
+    post:
+      tags: [Roles]
+      summary: Create a role
+      description: Requires the `managePermissions` permission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, label]
+              properties:
+                key:
+                  type: string
+                  description: Lowercase letters, numbers, - or _, starting with a letter (2-31 chars).
+                label: { type: string }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { role: { $ref: '#/components/schemas/RoleRef' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: A role with this key already exists
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Error' } }
+
+  /api/roles/{key}:
+    delete:
+      tags: [Roles]
+      summary: Delete a role
+      description: Requires the `managePermissions` permission. Fails if any user still has this role.
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400':
+          description: Role is still assigned to one or more users
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Error' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/audit-log:
+    get:
+      tags: [Audit Log]
+      summary: List audit log events
+      description: Requires the `viewAuditLog` permission.
+      parameters:
+        - name: q
+          in: query
+          description: Free-text search across event, actorEmail, and outcome.
+          schema: { type: string }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Paginated events
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - type: object
+                    properties:
+                      events:
+                        type: array
+                        items: { $ref: '#/components/schemas/AuditLogEvent' }
+
+  /api/database/tables:
+    get:
+      tags: [Database]
+      summary: List database collections ("tables")
+      description: >
+        Requires the `viewDatabase` permission. Internal MongoDB `system.*` collections
+        are excluded. Names are returned sorted alphabetically before pagination.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Paginated collection names
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - type: object
+                    properties:
+                      tables:
+                        type: array
+                        items: { type: string }
+
+  /api/database/tables/{tableName}/data:
+    get:
+      tags: [Database]
+      summary: Get paginated raw documents from a table
+      description: Requires the `viewDatabase` permission.
+      parameters:
+        - $ref: '#/components/parameters/TableName'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Paginated documents
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - type: object
+                    properties:
+                      rows:
+                        type: array
+                        items:
+                          type: object
+                          description: Raw MongoDB document; shape varies per table.
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/database/tables/{tableName}/schema:
+    get:
+      tags: [Database]
+      summary: Infer a table's field types from a sample of documents
+      description: >
+        Requires the `viewDatabase` permission. MongoDB collections are schemaless, so
+        types are inferred per field from the sampled page of documents (selected via
+        the same offset/limit as the data endpoint) rather than read from a declared schema.
+      parameters:
+        - $ref: '#/components/parameters/TableName'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Inferred field schema
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - type: object
+                    properties:
+                      sampledDocuments:
+                        type: integer
+                        description: Number of documents actually sampled (<= limit).
+                      fields:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            field: { type: string }
+                            types:
+                              type: array
+                              items: { type: string }
+                              description: >
+                                Distinct inferred types seen for this field across the sample
+                                (string, number, boolean, array, null, date, ObjectId, object).
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: token
+      description: >
+        httpOnly session cookie set by POST /api/auth/login. SameSite=None; Secure
+        in production, since the frontend and backend are on different origins.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Page size. Defaults to 10, capped at 100.
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+    Offset:
+      name: offset
+      in: query
+      description: Number of records to skip. Defaults to 0.
+      schema: { type: integer, minimum: 0, default: 0 }
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    UserId:
+      name: id
+      in: path
+      required: true
+      description: MongoDB ObjectId of the user.
+      schema: { type: string }
+    TableName:
+      name: tableName
+      in: path
+      required: true
+      description: Exact MongoDB collection name.
+      schema: { type: string }
+
+  responses:
+    Ok:
+      description: OK
+      content:
+        application/json:
+          schema:
+            type: object
+            properties: { ok: { type: boolean, example: true } }
+    BadRequest:
+      description: Invalid request body
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Error' } }
+    Unauthorized:
+      description: Not authenticated (missing/invalid session cookie)
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Error' } }
+    Forbidden:
+      description: Authenticated, but lacks the required permission
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Error' } }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Error' } }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+
+    Pagination:
+      type: object
+      properties:
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+
+    SessionUser:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string }
+        roleLabel: { type: string }
+        department: { type: string }
+        isSystemAdmin: { type: boolean }
+        canAccessAdminPortal: { type: boolean }
+
+    ManagedUser:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string }
+        department: { type: string }
+        status: { type: string, enum: [active, inactive] }
+        isSystemAdmin: { type: boolean }
+        createdAt: { type: string, format: date-time }
+
+    ApiKey:
+      type: object
+      properties:
+        id: { type: string }
+        label: { type: string }
+        llmName: { type: string }
+        masked: { type: string, description: 'Masked preview, e.g. sk-ant-****abcd. Raw value is never returned.' }
+        owner:
+          oneOf:
+            - type: string
+            - type: object
+              properties:
+                name: { type: string }
+                email: { type: string }
+        expiresAt: { type: string, format: date, nullable: true }
+        status: { type: string, enum: [active, revoked] }
+        createdAt: { type: string, format: date-time }
+
+    Model:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        backend: { type: string }
+        tasks:
+          type: array
+          items: { type: string, enum: [chat, code, reasoning, summarization, translation] }
+        status: { type: string, enum: [active, staging, inactive] }
+        context: { type: string }
+        isCloud: { type: boolean }
+        apiKeyMasked: { type: string, nullable: true, description: Non-null placeholder only; never the real key. }
+        allowedRoles:
+          type: array
+          items: { type: string }
+
+    RoleRef:
+      type: object
+      properties:
+        key: { type: string }
+        label: { type: string }
+
+    PermissionAction:
+      type: string
+      enum:
+        - viewAdminPortal
+        - manageUsers
+        - manageApiKeys
+        - managePermissions
+        - manageModels
+        - viewAuditLog
+        - viewDatabase
+
+    PermissionRow:
+      type: object
+      properties:
+        viewAdminPortal: { type: boolean }
+        manageUsers: { type: boolean }
+        manageApiKeys: { type: boolean }
+        managePermissions: { type: boolean }
+        manageModels: { type: boolean }
+        viewAuditLog: { type: boolean }
+        viewDatabase: { type: boolean }
+
+    AuditLogEvent:
+      type: object
+      properties:
+        id: { type: string }
+        event: { type: string }
+        actorEmail: { type: string }
+        layer: { type: string }
+        outcome: { type: string, enum: [passed, denied, error] }
+        createdAt: { type: string, format: date-time }
