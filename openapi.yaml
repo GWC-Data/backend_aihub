@@ -107,6 +107,10 @@ paths:
       summary: List users
       description: Requires the `manageUsers` permission.
       parameters:
+        - name: q
+          in: query
+          description: Free-text search across name, email, department, and role.
+          schema: { type: string }
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -199,6 +203,10 @@ paths:
       summary: List API keys
       description: Requires the `manageApiKeys` permission. The raw secret is never returned — only a masked preview.
       parameters:
+        - name: q
+          in: query
+          description: Free-text search across label, provider (llmName), and owner name/email.
+          schema: { type: string }
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -334,6 +342,10 @@ paths:
       summary: List registered models
       description: Requires the `manageModels` permission.
       parameters:
+        - name: q
+          in: query
+          description: Free-text search across name, backend, and tasks.
+          schema: { type: string }
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:

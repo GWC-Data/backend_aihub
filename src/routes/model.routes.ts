@@ -51,10 +51,21 @@ modelRouter.get('/mine', requireAuth, async (req, res) => {
 modelRouter.use(requireAuth, requirePermission('manageModels'))
 
 modelRouter.get('/', async (req, res) => {
+  const q = String(req.query.q ?? '').trim()
+  const filter = q
+    ? {
+        $or: [
+          { name: { $regex: q, $options: 'i' } },
+          { backend: { $regex: q, $options: 'i' } },
+          { tasks: { $regex: q, $options: 'i' } },
+        ],
+      }
+    : {}
+
   const { limit, offset } = parsePagination(req)
   const [models, total] = await Promise.all([
-    AiModel.find().sort({ createdAt: -1 }).skip(offset).limit(limit),
-    AiModel.countDocuments(),
+    AiModel.find(filter).sort({ createdAt: -1 }).skip(offset).limit(limit),
+    AiModel.countDocuments(filter),
   ])
   res.json({ models: models.map(toPublic), total, limit, offset })
 })

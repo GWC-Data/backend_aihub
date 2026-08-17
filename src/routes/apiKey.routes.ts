@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { ApiKey } from '../models/ApiKey.js'
+import { User } from '../models/User.js'
 import { requireAuth } from '../middleware/auth.js'
 import { requirePermission } from '../middleware/requirePermission.js'
 import { recordAudit } from '../models/AuditLog.js'
@@ -24,10 +25,25 @@ function toPublic(k: any) {
 }
 
 apiKeyRouter.get('/', async (req, res) => {
+  const q = String(req.query.q ?? '').trim()
+  let filter: Record<string, unknown> = {}
+  if (q) {
+    const matchingOwners = await User.find({
+      $or: [{ name: { $regex: q, $options: 'i' } }, { email: { $regex: q, $options: 'i' } }],
+    }).select('_id')
+    filter = {
+      $or: [
+        { label: { $regex: q, $options: 'i' } },
+        { llmName: { $regex: q, $options: 'i' } },
+        { owner: { $in: matchingOwners.map((u) => u._id) } },
+      ],
+    }
+  }
+
   const { limit, offset } = parsePagination(req)
   const [keys, total] = await Promise.all([
-    ApiKey.find().populate('owner', 'name email').sort({ createdAt: -1 }).skip(offset).limit(limit),
-    ApiKey.countDocuments(),
+    ApiKey.find(filter).populate('owner', 'name email').sort({ createdAt: -1 }).skip(offset).limit(limit),
+    ApiKey.countDocuments(filter),
   ])
   res.json({ apiKeys: keys.map(toPublic), total, limit, offset })
 })

@@ -26,10 +26,22 @@ function toPublic(u: InstanceType<typeof User>) {
 userRouter.use(requireAuth, requirePermission('manageUsers'))
 
 userRouter.get('/', async (req, res) => {
+  const q = String(req.query.q ?? '').trim()
+  const filter = q
+    ? {
+        $or: [
+          { name: { $regex: q, $options: 'i' } },
+          { email: { $regex: q, $options: 'i' } },
+          { department: { $regex: q, $options: 'i' } },
+          { role: { $regex: q, $options: 'i' } },
+        ],
+      }
+    : {}
+
   const { limit, offset } = parsePagination(req)
   const [users, total] = await Promise.all([
-    User.find().sort({ createdAt: -1 }).skip(offset).limit(limit),
-    User.countDocuments(),
+    User.find(filter).sort({ createdAt: -1 }).skip(offset).limit(limit),
+    User.countDocuments(filter),
   ])
   res.json({ users: users.map(toPublic), total, limit, offset })
 })
