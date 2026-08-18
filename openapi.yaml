@@ -612,6 +612,14 @@ paths:
           in: query
           description: Free-text search across event, actorEmail, and outcome.
           schema: { type: string }
+        - name: outcome
+          in: query
+          description: Filter to an exact outcome. Omit or pass "all" for no filter.
+          schema: { type: string, enum: [all, passed, denied, error] }
+        - name: layer
+          in: query
+          description: Filter to an exact layer. Omit or pass "all" for no filter.
+          schema: { type: string }
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -627,6 +635,15 @@ paths:
                       events:
                         type: array
                         items: { $ref: '#/components/schemas/AuditLogEvent' }
+                      passedCount:
+                        type: integer
+                        description: Count of `passed` events across the full filtered result set (not just this page).
+                      deniedCount:
+                        type: integer
+                        description: Count of `denied` events across the full filtered result set (not just this page).
+                      errorCount:
+                        type: integer
+                        description: Count of `error` events across the full filtered result set (not just this page).
 
   /api/database/tables:
     get:
